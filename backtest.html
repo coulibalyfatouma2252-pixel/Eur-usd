@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Backtest — Député Signal Pro</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f1115; --card:#1a1d24; --line:#2a2f3a; --txt:#e8eaf0; --mut:#8d94a5;
+          --blue:#2563eb; --green:#4ade80; --red:#f87171; --amber:#fbbf24; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  main { max-width:640px; margin:0 auto; padding:16px; }
+  h1 { font-size:22px; margin:6px 0 2px; }
+  .sub { color:var(--mut); font-size:14px; margin-bottom:14px; }
+  a.back { color:var(--mut); font-size:14px; text-decoration:none; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin:12px 0; }
+  label { display:block; font-size:13px; color:var(--mut); margin:10px 0 4px; }
+  select, input { width:100%; padding:12px; border-radius:10px; border:1px solid var(--line); background:#12151b; color:var(--txt); font-size:16px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  button { width:100%; padding:14px; border:0; border-radius:12px; font-size:16px; font-weight:700; color:#fff; background:var(--blue); margin-top:12px; }
+  button.alt { background:#1f2937; border:1px solid var(--blue); color:#9ec1ff; }
+  button:disabled { opacity:.55; }
+  .status { color:var(--mut); font-size:13px; margin-top:10px; min-height:18px; }
+  .err { color:var(--red); }
+  .kpis { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
+  .kpi { background:#12151b; border:1px solid var(--line); border-radius:10px; padding:10px; }
+  .kpi b { display:block; font-size:20px; }
+  .kpi span { font-size:12px; color:var(--mut); }
+  .verdict { padding:12px; border-radius:10px; margin-top:10px; font-weight:600; }
+  .v-green { background:#0f2a1a; border:1px solid var(--green); color:var(--green); }
+  .v-amber { background:#2a2410; border:1px solid var(--amber); color:var(--amber); }
+  .v-red { background:#2a1313; border:1px solid var(--red); color:var(--red); }
+  .v-grey { background:#171a21; border:1px solid var(--line); color:var(--mut); }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:8px; }
+  th, td { padding:8px 4px; text-align:right; border-bottom:1px solid var(--line); }
+  th:first-child, td:first-child { text-align:left; }
+  th { color:var(--mut); font-weight:600; font-size:12px; }
+  canvas { width:100%; height:170px; display:block; margin-top:8px; }
+  .note { font-size:12px; color:var(--mut); margin-top:8px; }
+  details summary { cursor:pointer; color:#9ec1ff; }
+  .pos { color:var(--green); } .neg { color:var(--red); }
+</style>
+</head>
+<body>
+<main>
+  <a class="back" href="./">← Retour à l'appli</a>
+  <h1>📈 Backtest</h1>
+  <div class="sub">Teste une stratégie sur des milliers de bougies passées, avec stop-loss, objectif et spread. Aucun risque, aucun argent.</div>
+
+  <div class="card">
+    <div id="keyBox" hidden>
+      <label for="apiKey">Clé Twelve Data (non trouvée sur cet appareil)</label>
+      <input id="apiKey" type="password" placeholder="Colle ta clé ici" autocomplete="off">
+    </div>
+
+    <div class="grid2">
+      <div><label for="symbol">Paire</label><select id="symbol"></select></div>
+      <div><label for="tf">Durée d'une bougie</label>
+        <select id="tf">
+          <option value="15min">M15 (15 minutes)</option>
+          <option value="1h" selected>H1 (1 heure)</option>
+          <option value="4h">H4 (4 heures)</option>
+          <option value="1day">Journalier</option>
+        </select></div>
+    </div>
+
+    <label for="strategy">Stratégie</label>
+    <select id="strategy"></select>
+    <div class="note" id="stratDesc"></div>
+
+    <div class="grid2">
+      <div><label for="sl">Stop-loss (× ATR)</label><input id="sl" type="number" step="0.1" min="0.3" value="1.5" inputmode="decimal"></div>
+      <div><label for="rr">Objectif (× le stop)</label><input id="rr" type="number" step="0.1" min="0.5" value="2" inputmode="decimal"></div>
+      <div><label for="maxBars">Sortie après (bougies)</label><input id="maxBars" type="number" step="1" min="2" value="24" inputmode="numeric"></div>
+      <div><label for="spread">Spread (pips)</label><input id="spread" type="number" step="0.1" min="0" value="1" inputmode="decimal"></div>
+    </div>
+    <label for="count">Nombre de bougies à télécharger (1 crédit Twelve Data)</label>
+    <input id="count" type="number" step="500" min="500" max="5000" value="5000" inputmode="numeric">
+
+    <button id="btnRun">▶ TESTER CETTE STRATÉGIE</button>
+    <button id="btnAll" class="alt">📊 COMPARER TOUTES LES STRATÉGIES</button>
+    <div class="status" id="status"></div>
+  </div>
+
+  <div id="out"></div>
+
+  <details class="card">
+    <summary>Comment lire les résultats</summary>
+    <div class="note" style="font-size:13px;line-height:1.55">
+      <b>R</b> = ce que tu risques sur un trade (la distance jusqu'au stop). Perdre = −1 R, gagner = +2 R si l'objectif est 2 fois le stop.<br>
+      <b>R moyen</b> par trade : au-dessus de 0, la stratégie gagne ; en dessous, elle perd. C'est le chiffre le plus important.<br>
+      <b>Seuil de rentabilité</b> : avec un objectif de 2 × le stop, il suffit de gagner environ 34 % des trades pour être à zéro (le spread le monte un peu).<br>
+      <b>Bat le hasard</b> : on tire 200 fois des entrées au hasard avec les mêmes réglages. Une vraie stratégie doit faire mieux que 95 % d'entre elles.<br>
+      <b>Période test</b> : les 30 % de bougies les plus récentes, mises de côté. Une stratégie sérieuse doit rester positive dessus aussi ; sinon, c'était du hasard.<br>
+      <b>Attention</b> : si tu compares 8 stratégies, l'une paraîtra bonne par chance. Fie-toi seulement à celles qui sont positives sur <u>les deux périodes</u>, avec au moins 100 trades.<br>
+      Hypothèses prudentes : entrée à l'ouverture de la bougie suivante, et si le stop et l'objectif sont touchés dans la même bougie, le stop est compté en premier.
+    </div>
+  </details>
+  <div class="note" style="margin-bottom:30px">Analyse technique sur historique : aucune garantie de résultat futur. Ceci n'est pas un conseil financier.</div>
+</main>
+
+<script>
+"use strict";
+// ============================================================================
+// MOTEUR (fonctions pures, testées séparément)
+// ============================================================================
+const SYMBOLS = {
+  "Forex": ["EUR/USD","GBP/USD","USD/JPY","USD/CHF","AUD/USD","USD/CAD","NZD/USD","EUR/JPY","GBP/JPY","EUR/GBP","EUR/CHF","EUR/AUD","EUR/CAD","GBP/CHF","AUD/JPY","CHF/JPY"],
+  "Matières premières": ["XAU/USD","XAG/USD","WTI/USD"],
+  "Cryptos": ["BTC/USD","ETH/USD","SOL/USD","XRP/USD","LTC/USD"]
+};
+const TF_MS = { "15min": 900000, "1h": 3600000, "4h": 14400000, "1day": 86400000 };
+
+function ema(v, p) {
+  const k = 2 / (p + 1), r = [v[0]];
+  for (let i = 1; i < v.length; i++) r.push(v[i] * k + r[i - 1] * (1 - k));
+  return r;
+}
+function rsiSeries(v, p = 14) {
+  const r = new Array(v.length).fill(50);
+  if (v.length <= p) return r;
+  let g = 0, l = 0;
+  for (let i = 1; i <= p; i++) { const d = v[i] - v[i - 1]; if (d > 0) g += d; else l -= d; }
+  g /= p; l /= p;
+  for (let i = p + 1; i < v.length; i++) {
+    const d = v[i] - v[i - 1];
+    g = (g * (p - 1) + (d > 0 ? d : 0)) / p;
+    l = (l * (p - 1) + (d < 0 ? -d : 0)) / p;
+    r[i] = 100 - 100 / (1 + (l === 0 ? 100 : g / l));
+  }
+  return r;
+}
+function macdHistSeries(v) {
+  const a = ema(v, 12), b = ema(v, 26);
+  const line = a.map((x, i) => x - b[i]);
+  const sig = ema(line, 9);
+  return line.map((x, i) => x - sig[i]);
+}
+function atrSeries(c, p = 14) {
+  const n = c.length, out = new Array(n).fill(NaN);
+  if (n <= p) return out;
+  const tr = c.map((x, i) => i === 0 ? x.high - x.low :
+    Math.max(x.high - x.low, Math.abs(x.high - c[i - 1].close), Math.abs(x.low - c[i - 1].close)));
+  let a = 0;
+  for (let i = 1; i <= p; i++) a += tr[i];
+  a /= p; out[p] = a;
+  for (let i = p + 1; i < n; i++) { a = (a * (p - 1) + tr[i]) / p; out[i] = a; }
+  return out;
+}
+function bollSeries(close, p = 20, m = 2) {
+  const n = close.length, lo = new Array(n).fill(NaN), up = new Array(n).fill(NaN);
+  for (let i = p - 1; i < n; i++) {
+    let s = 0; for (let j = i - p + 1; j <= i; j++) s += close[j];
+    const mean = s / p; let q = 0;
+    for (let j = i - p + 1; j <= i; j++) q += (close[j] - mean) * (close[j] - mean);
+    const sd = Math.sqrt(q / p);
+    lo[i] = mean - m * sd; up[i] = mean + m * sd;
+  }
+  return { lo, up };
+}
+function stochSeries(c, kp = 14, dp = 3) {
+  const n = c.length, K = new Array(n).fill(NaN), D = new Array(n).fill(NaN);
+  for (let i = kp - 1; i < n; i++) {
+    let hh = -Infinity, ll = Infinity;
+    for (let j = i - kp + 1; j <= i; j++) { if (c[j].high > hh) hh = c[j].high; if (c[j].low < ll) ll = c[j].low; }
+    K[i] = hh === ll ? 50 : 100 * (c[i].close - ll) / (hh - ll);
+  }
+  for (let i = kp + dp - 2; i < n; i++) D[i] = (K[i] + K[i - 1] + K[i - 2]) / 3;
+  return { K, D };
+}
+function mulberry32(a) {
+  return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+
+// Chaque stratégie renvoie un tableau de signaux : +1 achat, -1 vente, 0 rien.
+// Le signal à l'indice i n'utilise QUE les bougies jusqu'à i (fermées).
+const STRATEGIES = [
+  { id: "ema", name: "Croisement EMA 9/21", desc: "Achat quand l'EMA9 passe au-dessus de l'EMA21, vente dans l'autre sens. Suit la tendance.",
+    build(c) { const cl = c.map(x => x.close), a = ema(cl, 9), b = ema(cl, 21), s = new Array(c.length).fill(0);
+      for (let i = 22; i < c.length; i++) { if (a[i - 1] <= b[i - 1] && a[i] > b[i]) s[i] = 1; else if (a[i - 1] >= b[i - 1] && a[i] < b[i]) s[i] = -1; } return s; } },
+  { id: "act", name: "Règle actuelle du bot (EMA + RSI + MACD)", desc: "La règle de ton appli et de ton bot : 4 conditions (3/4 minimum avec tendance et prix alignés).",
+    build(c) { const cl = c.map(x => x.close), e9 = ema(cl, 9), e21 = ema(cl, 21), rs = rsiSeries(cl), h = macdHistSeries(cl), at = atrSeries(c), s = new Array(c.length).fill(0);
+      for (let i = 40; i < c.length; i++) {
+        const up = [e9[i] > e21[i], cl[i] > e9[i], rs[i] >= 50 && rs[i] < 70, h[i] > 0 && h[i] > h[i - 1]];
+        const dn = [e9[i] < e21[i], cl[i] < e9[i], rs[i] <= 50 && rs[i] > 30, h[i] < 0 && h[i] < h[i - 1]];
+        const su = up.filter(Boolean).length, sd = dn.filter(Boolean).length;
+        if (Math.abs(e9[i] - e21[i]) < 0.15 * at[i]) continue;
+        if (su === 4 || (su === 3 && up[0] && up[1])) s[i] = 1; else if (sd === 4 || (sd === 3 && dn[0] && dn[1])) s[i] = -1;
+      } return s; } },
+  { id: "pull", name: "Tendance + repli (EMA50 + RSI)", desc: "Dans une tendance (EMA21 vs EMA50), entre quand le RSI revient vers 40 (hausse) ou 60 (baisse).",
+    build(c) { const cl = c.map(x => x.close), e21 = ema(cl, 21), e50 = ema(cl, 50), rs = rsiSeries(cl), s = new Array(c.length).fill(0);
+      for (let i = 52; i < c.length; i++) { if (e21[i] > e50[i] && rs[i - 1] < 40 && rs[i] >= 40) s[i] = 1; else if (e21[i] < e50[i] && rs[i - 1] > 60 && rs[i] <= 60) s[i] = -1; } return s; } },
+  { id: "don", name: "Cassure des 20 dernières bougies", desc: "Achat quand le prix dépasse le plus haut des 20 bougies précédentes, vente sous le plus bas.",
+    build(c) { const s = new Array(c.length).fill(0);
+      for (let i = 21; i < c.length; i++) { let hh = -Infinity, ll = Infinity;
+        for (let j = i - 20; j < i; j++) { if (c[j].high > hh) hh = c[j].high; if (c[j].low < ll) ll = c[j].low; }
+        if (c[i].close > hh) s[i] = 1; else if (c[i].close < ll) s[i] = -1; } return s; } },
+  { id: "rsi", name: "RSI extrême (retour à la moyenne)", desc: "Achat quand le RSI est sous 30 (survendu), vente au-dessus de 70 (suracheté). Parie sur le rebond.",
+    build(c) { const rs = rsiSeries(c.map(x => x.close)), s = new Array(c.length).fill(0);
+      for (let i = 20; i < c.length; i++) { if (rs[i] < 30) s[i] = 1; else if (rs[i] > 70) s[i] = -1; } return s; } },
+  { id: "boll", name: "Bollinger (rebond sur la bande)", desc: "Achat quand le prix ressort de la bande basse, vente quand il ressort de la bande haute.",
+    build(c) { const cl = c.map(x => x.close), b = bollSeries(cl), s = new Array(c.length).fill(0);
+      for (let i = 21; i < c.length; i++) { if (cl[i - 1] <= b.lo[i - 1] && cl[i] > b.lo[i]) s[i] = 1; else if (cl[i - 1] >= b.up[i - 1] && cl[i] < b.up[i]) s[i] = -1; } return s; } },
+  { id: "sto", name: "Stochastique (croisement en zone extrême)", desc: "%K croise %D sous 20 (achat) ou au-dessus de 80 (vente).",
+    build(c) { const { K, D } = stochSeries(c), s = new Array(c.length).fill(0);
+      for (let i = 20; i < c.length; i++) {
+        if (K[i - 1] <= D[i - 1] && K[i] > D[i] && Math.min(K[i - 1], K[i]) < 20) s[i] = 1;
+        else if (K[i - 1] >= D[i - 1] && K[i] < D[i] && Math.max(K[i - 1], K[i]) > 80) s[i] = -1; } return s; } },
+  { id: "rnd", name: "Hasard (référence)", desc: "Signaux tirés au sort. Sert de repère : une vraie stratégie doit faire mieux que ça.",
+    build(c) { const r = mulberry32(42), s = new Array(c.length).fill(0);
+      for (let i = 30; i < c.length; i++) { const x = r(); if (x < 0.05) s[i] = 1; else if (x < 0.10) s[i] = -1; } return s; } }
+];
+
+function pipSize(symbol, price) {
+  if (/JPY$/.test(symbol)) return 0.01;
+  const forex = SYMBOLS["Forex"].includes(symbol);
+  return forex ? 0.0001 : price * 0.0001;      // hors forex : 1 « pip » = 0,01 % du prix
+}
+
+// Simulation : un seul trade à la fois, entrée à l'OUVERTURE de la bougie suivante.
+function runBacktest(c, sig, o) {
+  const n = c.length, atr = atrSeries(c), trades = [];
+  const warm = 60;
+  let i = warm;
+  while (i < n - 1) {
+    const d = sig[i];
+    if (!d || !(atr[i] > 0)) { i++; continue; }
+    const entry = c[i + 1].open, sl = o.slAtr * atr[i];
+    if (!(sl > 0)) { i++; continue; }
+    const slP = entry - d * sl, tpP = entry + d * sl * o.rr;
+    const last = Math.min(n - 1, i + o.maxBars);
+    let exit = -1, r = 0;
+    for (let j = i + 1; j <= last; j++) {
+      const hitSL = d === 1 ? c[j].low <= slP : c[j].high >= slP;
+      const hitTP = d === 1 ? c[j].high >= tpP : c[j].low <= tpP;
+      if (hitSL) { r = -1; exit = j; break; }          // stop compté en premier si les deux sont touchés
+      if (hitTP) { r = o.rr; exit = j; break; }
+    }
+    if (exit < 0) { exit = last; r = d * (c[last].close - entry) / sl; }
+    r -= (o.spread * o.pip) / sl;                       // coût du spread, en R
+    trades.push({ entry: i + 1, exit, dir: d, r });
+    i = exit;
+  }
+  return trades;
+}
+
+function wilson(w, n) {
+  if (!n) return [0, 0];
+  const z = 1.96, p = w / n, d = 1 + z * z / n, c0 = (p + z * z / (2 * n)) / d;
+  const m = z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d;
+  return [c0 - m, c0 + m];
+}
+function metrics(trades) {
+  const n = trades.length;
+  if (!n) return { n: 0, wins: 0, winRate: 0, avgR: 0, se: 0, pf: 0, totalR: 0, maxDD: 0, streak: 0, curve: [0] };
+  let wins = 0, gw = 0, gl = 0, tot = 0, peak = 0, dd = 0, streak = 0, cur = 0;
+  const curve = [0];
+  for (const t of trades) {
+    if (t.r > 0) { wins++; gw += t.r; cur = 0; } else { gl += -t.r; cur++; if (cur > streak) streak = cur; }
+    tot += t.r; curve.push(tot);
+    if (tot > peak) peak = tot;
+    if (peak - tot > dd) dd = peak - tot;
+  }
+  const avg = tot / n;
+  let q = 0; for (const t of trades) q += (t.r - avg) * (t.r - avg);
+  const se = n > 1 ? Math.sqrt(q / (n - 1)) / Math.sqrt(n) : 0;
+  return { n, wins, winRate: wins / n, avgR: avg, se, pf: gl > 0 ? gw / gl : (gw > 0 ? Infinity : 0), totalR: tot, maxDD: dd, streak, curve };
+}
+function evaluate(c, strat, o) {
+  const sig = strat.build(c);
+  const trades = runBacktest(c, sig, o);
+  const cut = Math.floor(c.length * 0.7);
+  return { trades, all: metrics(trades), train: metrics(trades.filter(t => t.entry < cut)), test: metrics(trades.filter(t => t.entry >= cut)) };
+}
+// 200 tirages au hasard (mêmes données, mêmes réglages, à peu près le même nombre de trades que la stratégie testée)
+function randomSignals(n, p, seed) {
+  const r = mulberry32(seed), s = new Array(n).fill(0);
+  for (let i = 30; i < n; i++) { const x = r(); if (x < p) s[i] = 1; else if (x < 2 * p) s[i] = -1; }
+  return s;
+}
+function randomBaseline(c, o, target, runs = 200) {
+  if (!(target >= 10)) return null;
+  let p = 0.05;
+  for (let k = 0; k < 3; k++) {
+    const t = runBacktest(c, randomSignals(c.length, p, 999), o).length || 1;
+    p = Math.min(0.25, Math.max(0.002, p * target / t));
+  }
+  const arr = [];
+  for (let seed = 1; seed <= runs; seed++) arr.push(metrics(runBacktest(c, randomSignals(c.length, p, seed), o)).avgR);
+  return arr.sort((x, y) => x - y);
+}
+function beatsPct(arr, x) { return arr ? 100 * arr.filter(v => v < x).length / arr.length : null; }
+function quant(arr, q) { return arr[Math.floor(q * (arr.length - 1))]; }
+
+function verdict(res, beats) {
+  const a = res.all, t = res.test;
+  if (a.n < 30) return { cls: "v-grey", text: "⚪ Trop peu de trades (" + a.n + ") pour conclure. Il en faut au moins 100." };
+  if (a.avgR <= 0) return { cls: "v-red", text: "🔴 Cette stratégie perd de l'argent sur cet historique (R moyen " + fmt(a.avgR, 2) + ")." };
+  if (t.n >= 15 && t.avgR <= 0) return { cls: "v-amber", text: "🟡 Gagnante sur la période d'apprentissage mais perdante sur la période test : probablement du hasard." };
+  if (beats !== null && beats !== undefined && beats >= 95 && a.n >= 100 && t.avgR > 0)
+    return { cls: "v-green", text: "🟢 Positive sur les deux périodes et meilleure que " + fmt(beats, 0) + " % des tirages au hasard. À confirmer sur d'autres paires, puis en démo, avant tout argent réel." };
+  return { cls: "v-amber", text: "🟡 Positive mais pas démontrée : elle ne bat que " + (beats === null || beats === undefined ? "?" : fmt(beats, 0)) + " % des tirages au hasard (il en faut 95 %)." };
+}
+function fmt(x, d = 2) { return Number.isFinite(x) ? x.toFixed(d).replace(".", ",") : "∞"; }
+
+if (typeof module !== "undefined") module.exports = { ema, rsiSeries, atrSeries, STRATEGIES, runBacktest, metrics, evaluate, verdict, wilson, pipSize, SYMBOLS, randomBaseline, beatsPct, quant };
+
+// ============================================================================
+// INTERFACE
+// ============================================================================
+if (typeof document !== "undefined") (function () {
+  const $ = id => document.getElementById(id);
+  const symbolEl = $("symbol"), tfEl = $("tf"), stratEl = $("strategy"), statusEl = $("status"), outEl = $("out");
+  for (const [g, list] of Object.entries(SYMBOLS)) {
+    const og = document.createElement("optgroup"); og.label = g;
+    list.forEach(s => { const o = document.createElement("option"); o.value = s; o.textContent = s; og.appendChild(o); });
+    symbolEl.appendChild(og);
+  }
+  STRATEGIES.forEach(s => { const o = document.createElement("option"); o.value = s.id; o.textContent = s.name; stratEl.appendChild(o); });
+  const showDesc = () => { $("stratDesc").textContent = STRATEGIES.find(s => s.id === stratEl.value).desc; };
+  stratEl.addEventListener("change", showDesc); showDesc();
+
+  let key = ""; try { key = localStorage.getItem("twelve_data_api_key") || ""; } catch (e) {}
+  if (!key) $("keyBox").hidden = false;
+
+  const cache = {};   // évite de re-télécharger (et de dépenser un crédit) quand tu changes seulement les réglages
+  function setStatus(t, err) { statusEl.textContent = t; statusEl.className = "status" + (err ? " err" : ""); }
+  function busy(b) { $("btnRun").disabled = b; $("btnAll").disabled = b; }
+
+  async function getCandles() {
+    const symbol = symbolEl.value, tf = tfEl.value, count = Math.min(5000, Math.max(500, +$("count").value || 5000));
+    const k = key || $("apiKey").value.trim();
+    if (!k) throw new Error("Colle ta clé Twelve Data.");
+    const ck = symbol + "|" + tf + "|" + count;
+    if (cache[ck]) return cache[ck];
+    setStatus("Téléchargement de l'historique…");
+    const url = "https://api.twelvedata.com/time_series?symbol=" + encodeURIComponent(symbol) + "&interval=" + tf +
+      "&outputsize=" + count + "&timezone=UTC&apikey=" + encodeURIComponent(k);
+    const data = await (await fetch(url)).json();
+    if (!data.values) throw new Error(data.message || "Réponse invalide de Twelve Data.");
+    const ms = TF_MS[tf];
+    let c = data.values.map(v => ({ ts: Date.parse(v.datetime.replace(" ", "T") + (v.datetime.length > 10 ? "Z" : "T00:00:00Z")),
+      open: +v.open, high: +v.high, low: +v.low, close: +v.close })).filter(x => [x.open, x.high, x.low, x.close].every(Number.isFinite)).reverse();
+    if (c.length && c[c.length - 1].ts + ms > Date.now()) c.pop();          // bougie encore en formation : ignorée
+    if (c.length < 200) throw new Error("Pas assez de bougies reçues (" + c.length + ").");
+    cache[ck] = c; return c;
+  }
+  function options(c) {
+    const price = c[Math.floor(c.length / 2)].close;
+    return { slAtr: Math.max(0.3, +$("sl").value || 1.5), rr: Math.max(0.5, +$("rr").value || 2), maxBars: Math.max(2, Math.round(+$("maxBars").value || 24)),
+      spread: Math.max(0, +$("spread").value || 0), pip: pipSize(symbolEl.value, price) };
+  }
+  const day = ts => new Date(ts).toISOString().slice(0, 10);
+  const cls = x => x > 0 ? "pos" : x < 0 ? "neg" : "";
+
+  function drawCurve(canvas, curve) {
+    const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+    canvas.width = w * dpr; canvas.height = h * dpr;
+    const g = canvas.getContext("2d"); g.scale(dpr, dpr);
+    const mn = Math.min(0, ...curve), mx = Math.max(0, ...curve), pad = 8;
+    const X = i => pad + (w - 2 * pad) * (curve.length > 1 ? i / (curve.length - 1) : 0);
+    const Y = v => h - pad - (h - 2 * pad) * ((v - mn) / ((mx - mn) || 1));
+    g.strokeStyle = "#2a2f3a"; g.lineWidth = 1; g.beginPath(); g.moveTo(pad, Y(0)); g.lineTo(w - pad, Y(0)); g.stroke();
+    g.strokeStyle = curve[curve.length - 1] >= 0 ? "#4ade80" : "#f87171"; g.lineWidth = 2; g.beginPath();
+    curve.forEach((v, i) => i ? g.lineTo(X(i), Y(v)) : g.moveTo(X(i), Y(v))); g.stroke();
+  }
+  const kpi = (v, l, c) => '<div class="kpi"><b class="' + (c || "") + '">' + v + '</b><span>' + l + '</span></div>';
+
+  function renderOne(c, strat, res, o) {
+    const a = res.all, [lo, hi] = wilson(a.wins, a.n);
+    const base = randomBaseline(c, o, a.n), beats = beatsPct(base, a.avgR), v = verdict(res, beats);
+    const be = 100 / (1 + o.rr);
+    outEl.innerHTML = '<div class="card"><b>' + strat.name + '</b><div class="note">' + symbolEl.value + " · " + tfEl.selectedOptions[0].text + " · " + c.length +
+      " bougies (" + day(c[0].ts) + " → " + day(c[c.length - 1].ts) + ")</div>" +
+      '<div class="verdict ' + v.cls + '">' + v.text + "</div>" +
+      '<div class="kpis">' +
+      kpi(a.n, "trades") + kpi(fmt(a.winRate * 100, 1) + " %", "gagnés (seuil ≈ " + fmt(be, 0) + " %, marge " + fmt(lo * 100, 0) + "-" + fmt(hi * 100, 0) + " %)") +
+      kpi(fmt(a.avgR, 2) + " R", "gain moyen par trade", cls(a.avgR)) + kpi(fmt(a.totalR, 1) + " R", "total", cls(a.totalR)) +
+      kpi(fmt(a.pf, 2), "facteur de profit (>1 = gagnant)") + kpi("−" + fmt(a.maxDD, 1) + " R", "pire baisse") +
+      kpi(a.streak, "pertes d'affilée max") + kpi(fmt(res.test.avgR, 2) + " R", "période test (" + res.test.n + " trades)", cls(res.test.avgR)) +
+      kpi(beats === null ? "?" : fmt(beats, 0) + " %", "des 200 tirages au hasard battus (95 % requis)", beats !== null && beats >= 95 ? "pos" : "") +
+      kpi(base ? fmt(quant(base, 0.025), 2) + " à " + fmt(quant(base, 0.975), 2) : "?", "R moyen du hasard (95 % des tirages)") +
+      "</div>" +
+      '<canvas id="cv"></canvas><div class="note">Courbe de gains cumulés en R (1 R = ton risque par trade).</div>' +
+      "<table><tr><th></th><th>Trades</th><th>Gagnés</th><th>R moyen</th></tr>" +
+      "<tr><td>Apprentissage (70 %)</td><td>" + res.train.n + "</td><td>" + fmt(res.train.winRate * 100, 0) + " %</td><td class='" + cls(res.train.avgR) + "'>" + fmt(res.train.avgR, 2) + "</td></tr>" +
+      "<tr><td>Test (30 %)</td><td>" + res.test.n + "</td><td>" + fmt(res.test.winRate * 100, 0) + " %</td><td class='" + cls(res.test.avgR) + "'>" + fmt(res.test.avgR, 2) + "</td></tr></table></div>";
+    drawCurve($("cv"), a.curve);
+  }
+  function renderAll(c, rows, o) {
+    rows.forEach(r => { r.beats = beatsPct(randomBaseline(c, o, r.res.all.n), r.res.all.avgR); });
+    rows.sort((x, y) => y.res.all.avgR - x.res.all.avgR);
+    outEl.innerHTML = '<div class="card"><b>Toutes les stratégies</b><div class="note">' + symbolEl.value + " · " + tfEl.selectedOptions[0].text + " · " + c.length +
+      " bougies (" + day(c[0].ts) + " → " + day(c[c.length - 1].ts) + "), stop " + o.slAtr + " ATR, objectif " + o.rr + " × le stop</div>" +
+      "<table><tr><th>Stratégie</th><th>Trades</th><th>R moy.</th><th>Test</th><th>Bat le hasard</th><th></th></tr>" +
+      rows.map(r => { const a = r.res.all, v = verdict(r.res, r.beats); return "<tr><td>" + r.s.name.split(" (")[0] + "</td><td>" + a.n + "</td><td class='" + cls(a.avgR) + "'>" + fmt(a.avgR, 2) +
+        "</td><td class='" + cls(r.res.test.avgR) + "'>" + fmt(r.res.test.avgR, 2) + "</td><td>" + (r.beats === null ? "-" : fmt(r.beats, 0) + " %") + "</td><td>" + v.text.slice(0, 2) + "</td></tr>"; }).join("") + "</table>" +
+      '<div class="note">R moy. = gain moyen par trade (en R). « Test » = les 30 % de bougies les plus récentes. 🟢 = positive sur les deux périodes avec assez de trades · 🟡 = pas démontrée · 🔴 = perdante · ⚪ = trop peu de trades. ' +
+      "« Bat le hasard » = part de 200 tirages au hasard (mêmes données, même nombre de trades) que la stratégie dépasse. <b>Il en faut au moins 95 %</b>, et on en teste 8 : une stratégie sur 8 dépassera 95 % par chance une fois sur trois. Confirme toujours sur d'autres paires.</div></div>";
+  }
+
+  async function go(all) {
+    busy(true); outEl.innerHTML = "";
+    try {
+      const c = await getCandles(), o = options(c);
+      setStatus("Calcul…"); await new Promise(r => setTimeout(r, 30));
+      if (all) renderAll(c, STRATEGIES.map(s => ({ s, res: evaluate(c, s, o) })), o);
+      else { const s = STRATEGIES.find(x => x.id === stratEl.value); renderOne(c, s, evaluate(c, s, o), o); }
+      setStatus("Terminé. Change un réglage et relance : l'historique n'est pas retéléchargé.");
+    } catch (e) { setStatus(e.message, true); }
+    finally { busy(false); }
+  }
+  $("btnRun").addEventListener("click", () => go(false));
+  $("btnAll").addEventListener("click", () => go(true));
+})();
+</script>
+</body>
+</html>
